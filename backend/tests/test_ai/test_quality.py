@@ -1,0 +1,182 @@
+"""Tests for app/ai/quality.py — check_quality(steps, metrics) + RETRY_INSTRUCTIONS."""
+import pytest
+
+from app.ai.quality import RETRY_INSTRUCTIONS, check_quality
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _good_step(
+    concept_id: str = "cagr",
+    title: str = "The compounding yardstick",
+    analogy: str = "Think of it like a bank fixed deposit that compounds silently every year.",
+    numbers: str = "This fund delivered a 5-year CAGR of 13.0%, turning ₹1 lakh into ₹1.84 lakh.",
+    bridge: str = "But 13% — is that actually good?",
+) -> dict:
+    return {
+        "concept_id": concept_id,
+        "title": title,
+        "analogy": analogy,
+        "numbers": numbers,
+        "bridge": bridge,
+    }
+
+
+def _good_steps() -> list[dict]:
+    """Valid 5-step storyboard that passes all quality checks."""
+    return [
+        _good_step(concept_id="absolute_return", title="What did your money actually do?",
+                   numbers="This fund returned 14.5% last year.", bridge="But one year could be a fluke."),
+        _good_step(concept_id="cagr", numbers="The 5-year CAGR is 13.0%, meaning ₹1 lakh grew to ₹1.84 lakh.",
+                   bridge="But 13% — good vs what?"),
+        _good_step(concept_id="benchmark", numbers="The benchmark returned 11.2% last year; the fund returned 14.5%.",
+                   bridge="Now let us look at HOW the fund wins or loses."),
+        _good_step(concept_id="capture_ratio",
+                   numbers="Upside capture: 118%, downside capture: 86%.",
+                   bridge="Now we have the full picture."),
+        _good_step(concept_id="verdict", numbers="Overall: a strong 5-year record with 13.0% CAGR.",
+                   bridge=""),
+    ]
+
+
+def _metrics(edge_case_type: str = "normal") -> dict:
+    return {"edge_case_type": edge_case_type}
+
+
+# ── wrong_step_count ──────────────────────────────────────────────────────────
+
+def test_quality_passes_valid_5_steps():
+    passed, reason = check_quality(_good_steps(), _metrics())
+    assert passed
+    assert reason == "pass"
+
+
+def test_quality_fails_fewer_than_5_steps():
+    steps = _good_steps()[:4]
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "wrong_step_count"
+
+
+def test_quality_fails_more_than_5_steps():
+    steps = _good_steps() + [_good_step()]
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "wrong_step_count"
+
+
+def test_quality_fails_empty_steps():
+    passed, reason = check_quality([], _metrics())
+    assert not passed
+    assert reason == "wrong_step_count"
+
+
+# ── missing_numbers ───────────────────────────────────────────────────────────
+
+def test_quality_fails_missing_numbers_field():
+    steps = _good_steps()
+    del steps[2]["numbers"]
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "missing_numbers"
+
+
+def test_quality_fails_empty_numbers_field():
+    steps = _good_steps()
+    steps[1]["numbers"] = ""
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "missing_numbers"
+
+
+# ── no_figures_in_numbers ─────────────────────────────────────────────────────
+
+def test_quality_fails_no_figures_in_numbers():
+    steps = _good_steps()
+    steps[0]["numbers"] = "This fund did well last year compared to the market."
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "no_figures_in_numbers"
+
+
+def test_quality_passes_with_percentage_figure():
+    steps = _good_steps()
+    steps[0]["numbers"] = "This fund returned 14% last year."
+    passed, reason = check_quality(steps, _metrics())
+    assert passed
+
+
+def test_quality_passes_with_rupee_figure():
+    steps = _good_steps()
+    steps[0]["numbers"] = "Your ₹1 lakh investment grew over the past year."
+    passed, reason = check_quality(steps, _metrics())
+    assert passed
+
+
+def test_quality_passes_with_decimal_percentage():
+    steps = _good_steps()
+    steps[0]["numbers"] = "The fund returned 14.5% in the last 12 months."
+    passed, reason = check_quality(steps, _metrics())
+    assert passed
+
+
+# ── jargon_leak ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("jargon", [
+    "alpha",
+    "beta",
+    "standard deviation",
+    "basis points",
+    "bps",
+    "tracking error",
+    "information ratio",
+])
+def test_quality_catches_jargon_in_numbers(jargon: str):
+    steps = _good_steps()
+    steps[1]["numbers"] = f"The {jargon} of the fund is 13% and it performed well."
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "jargon_leak"
+
+
+def test_quality_catches_jargon_in_analogy():
+    steps = _good_steps()
+    steps[0]["analogy"] = "Think of the alpha generated by this fund as a bonus."
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "jargon_leak"
+
+
+def test_quality_catches_jargon_case_insensitive():
+    steps = _good_steps()
+    steps[2]["numbers"] = "The TRACKING ERROR is 13% per year."
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "jargon_leak"
+
+
+# ── last_bridge_not_empty ────────────────────────────────────────────────────
+
+def test_quality_fails_last_bridge_not_empty():
+    steps = _good_steps()
+    steps[-1]["bridge"] = "And there is more to consider."
+    passed, reason = check_quality(steps, _metrics())
+    assert not passed
+    assert reason == "last_bridge_not_empty"
+
+
+def test_quality_passes_empty_last_bridge():
+    steps = _good_steps()
+    steps[-1]["bridge"] = ""
+    passed, reason = check_quality(steps, _metrics())
+    assert passed
+
+
+# ── RETRY_INSTRUCTIONS coverage ───────────────────────────────────────────────
+
+def test_retry_instructions_has_all_fail_codes():
+    expected = {"wrong_step_count", "missing_numbers", "no_figures_in_numbers",
+                "jargon_leak", "last_bridge_not_empty"}
+    assert expected == set(RETRY_INSTRUCTIONS.keys())
+    for code, instruction in RETRY_INSTRUCTIONS.items():
+        assert len(instruction) > 20, f"Instruction for '{code}' is too short"

@@ -1,0 +1,29 @@
+# Environment
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Data (large seed dump — committed intentionally when generated)
+# backend/data/seed_historical.sql.gz  ← keep this file tracked
+
+# Docker
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+plans/
+handoffs/
